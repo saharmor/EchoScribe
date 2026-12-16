@@ -6,6 +6,8 @@ import type {
 import { isWebMode, getStoredApiKey } from "@/lib/web-mode"
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api"
+// Leave room for the multipart form and prompt below the 25 MB request limit.
+export const MAX_AUDIO_BYTES = 24_000_000
 
 function toUrl(path: string) {
   return `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`
@@ -65,15 +67,11 @@ export async function saveRecording(
   return parseJson<SaveRecordingResponse>(response)
 }
 
-async function transcribeViaOpenAI(
+async function transcribePart(
   file: File,
   prompt: string,
-): Promise<TranscriptionApiResponse> {
-  const apiKey = getStoredApiKey()
-  if (!apiKey) {
-    throw new Error("Please enter your OpenAI API key above before transcribing.")
-  }
-
+  apiKey: string,
+): Promise<string> {
   const formData = new FormData()
   formData.append("file", file)
   formData.append("model", "whisper-1")
@@ -88,16 +86,9 @@ async function transcribeViaOpenAI(
     body: formData,
   })
 
-  if (!response.ok) {
-    throw new Error(await readErrorMessage(response))
-  }
-
-  const data = (await response.json()) as { text?: string }
-
-  return {
-    text: data.text ?? "",
-    segments: [],
-  }
+  const data = await parseJson<{ text: string }>(response)
+  if (typeof data.text !== "string") throw new Error("OpenAI returned no transcript.")
+  return data.text
 }
 
 async function transcribeViaBackend(
@@ -127,14 +118,43 @@ async function transcribeViaBackend(
   }
 }
 
-export async function transcribeAudio(
+// Keep completed parts in memory for Retry, scoped to one file, model and prompt.
+export function createTranscription(
   file: File,
   model: TranscriptionModel,
   prompt: string,
-): Promise<TranscriptionApiResponse> {
-  if (isWebMode) {
-    return transcribeViaOpenAI(file, prompt)
-  }
+) {
+  let parts: File[] | undefined
+  const completed: string[] = []
 
-  return transcribeViaBackend(file, model, prompt)
+  return async (onProgress: (label: string) => void): Promise<TranscriptionApiResponse> => {
+    if (!isWebMode) return transcribeViaBackend(file, model, prompt)
+
+    const apiKey = getStoredApiKey()
+    if (!apiKey) throw new Error("Please enter your OpenAI API key above before transcribing.")
+    if (file.size <= MAX_AUDIO_BYTES) {
+      return { text: await transcribePart(file, prompt, apiKey), segments: [] }
+    }
+
+    if (!parts) {
+      onProgress("Preparing audio in your browser…")
+      const { splitAudio } = await import("./split-audio")
+      parts = await splitAudio(file, MAX_AUDIO_BYTES)
+    }
+    while (completed.length < parts.length) {
+      const index = completed.length
+      const position = `part ${index + 1} of ${parts.length}`
+      onProgress(`Transcribing ${position}…`)
+      try {
+        completed.push((await transcribePart(parts[index], prompt, apiKey)).trim())
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "Transcription failed."
+        throw new Error(`Couldn’t transcribe ${position}. ${reason} Retry to resume here.`)
+      }
+    }
+    const text = completed.filter(Boolean).join(" ")
+    parts = undefined
+    completed.length = 0
+    return { text, segments: [] }
+  }
 }

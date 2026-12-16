@@ -30,10 +30,18 @@ Your audio transcription workspace - record or upload audio and get clean transc
 
 - **Dual transcription engines** -- switch between OpenAI Whisper (fast, cloud-based) and local Whisper (offline, private) with a single click.
 - **Live recording** -- capture audio directly from your microphone with Safari/Chrome/Firefox support.
-- **Batch processing** -- drop multiple files at once and transcribe them sequentially.
+- **Large recordings** are split automatically for OpenAI and returned as a single transcript.
 - **Timestamped segments** -- local Whisper returns per-segment timing you can browse in a timeline view.
 - **Prompt guidance** -- pass context (names, topics) to improve transcription accuracy.
 - **Copy & review** -- view full transcripts in a modal, copy to clipboard with one click.
+
+## Large recordings
+
+Drop the original recording and select **Transcribe**. The hosted app sends files up to 24 MB directly to OpenAI. For larger recordings, it repackages the encoded audio into playable parts in your browser, looking for pauses near the cuts when a decoder is available. It checks each part against the size limit, sends them in order with your prompt and joins the text. No external converter is involved.
+
+If a request fails, **Retry** resumes at the failed part. Keep the tab open and the same file and prompt selected. Completed parts are kept in memory only.
+
+When running the Python server, the existing 100 MiB input limit still applies. Its OpenAI mode converts oversized recordings to 64 kb/s mono MP3 parts with FFmpeg. Local Whisper continues to process the full recording offline.
 
 ## Prerequisites
 
@@ -80,4 +88,5 @@ Available scripts:
 | `npm run build` | Production build |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | TypeScript type checking |
+| `npm test` | Test uploads and retries with generated audio and a mock API (Node 20+ and FFmpeg) |
 

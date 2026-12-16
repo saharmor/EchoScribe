@@ -3,6 +3,8 @@ import { ArrowUpFromLine, FileAudio, UploadCloud, X } from "lucide-react"
 import { type FileRejection, useDropzone } from "react-dropzone"
 
 import { cn } from "@/lib/utils"
+import { MAX_AUDIO_BYTES } from "@/lib/transcription-api"
+import { isWebMode } from "@/lib/web-mode"
 
 interface TranscriptionDropzoneProps {
   onFileDrop: (file: File) => void
@@ -59,6 +61,11 @@ export function TranscriptionDropzone({
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-foreground">{currentFile.name}</p>
           <p className="text-xs text-muted-foreground">{formatFileSize(currentFile.size)}</p>
+          {isWebMode && currentFile.size > MAX_AUDIO_BYTES && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              EchoScribe will split this file in your browser and return one transcript.
+            </p>
+          )}
         </div>
         {!disabled && (
           <button

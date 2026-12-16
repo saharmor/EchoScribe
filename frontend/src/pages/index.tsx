@@ -86,6 +86,7 @@ export default function Home() {
     file,
     handleRecordingComplete,
     isTranscribing,
+    progress,
     prompt,
     reset,
     segments,
@@ -284,9 +285,10 @@ export default function Home() {
                   )}
                   onClick={startTranscription}
                   disabled={!canStart}
+                  aria-live="polite"
                 >
                   {isTranscribing
-                    ? "Transcribing..."
+                    ? progress
                     : status === "error"
                       ? "Retry"
                       : file

@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 
-import { saveRecording, transcribeAudio } from "@/lib/transcription-api"
+import { createTranscription, saveRecording } from "@/lib/transcription-api"
 import type { TranscriptionModel, Segment } from "@/types/transcription"
 
 function recordingExtension(type: string) {
@@ -23,6 +23,11 @@ export function useTranscriptionWorkflow() {
   const [prompt, setPrompt] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const [status, setStatus] = useState<WorkflowStatus>("idle")
+  const [progress, setProgress] = useState("")
+  const transcribe = useMemo(
+    () => file && createTranscription(file, selectedModel, prompt),
+    [file, selectedModel, prompt],
+  )
   const [transcript, setTranscript] = useState<string | null>(null)
   const [segments, setSegments] = useState<Segment[]>([])
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -37,14 +42,15 @@ export function useTranscriptionWorkflow() {
   }, [])
 
   const startTranscription = useCallback(async () => {
-    if (!file || processingRef.current) return
+    if (!transcribe || processingRef.current) return
 
     processingRef.current = true
+    setProgress("Transcribing…")
     setStatus("processing")
     setErrorMessage(null)
 
     try {
-      const response = await transcribeAudio(file, selectedModel, prompt)
+      const response = await transcribe(setProgress)
       setTranscript(response.text)
       setSegments(response.segments)
       setStatus("completed")
@@ -54,7 +60,7 @@ export function useTranscriptionWorkflow() {
     } finally {
       processingRef.current = false
     }
-  }, [file, selectedModel, prompt])
+  }, [transcribe])
 
   const reset = useCallback(() => {
     setFile(null)
@@ -91,6 +97,7 @@ export function useTranscriptionWorkflow() {
     setPrompt,
     file,
     status,
+    progress,
     transcript,
     segments,
     errorMessage,

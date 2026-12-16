@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react"
 import { CheckCircle2, ExternalLink, Eye, EyeOff, KeyRound, PencilLine } from "lucide-react"
 
-import { Button } from "@/components/ui/button"
 import { getStoredApiKey, setStoredApiKey } from "@/lib/web-mode"
 
 export function ApiKeyInput() {

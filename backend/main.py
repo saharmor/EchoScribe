@@ -2,6 +2,7 @@ import asyncio
 import os
 import pathlib
 import re
+import subprocess
 import tempfile
 from functools import lru_cache
 from typing import Literal, Optional
@@ -24,6 +25,7 @@ SUPPORTED_MODELS = {"whisper", "local-whisper"}
 SUPPORTED_AUDIO_SUFFIXES = {".mp3", ".m4a", ".wav", ".ogg", ".webm"}
 DEFAULT_AUDIO_SUFFIX = ".webm"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
+MAX_OPENAI_BYTES = 24_000_000  # Leave room for multipart fields.
 
 
 class SegmentResponse(BaseModel):
@@ -78,6 +80,37 @@ def local_transcribe(audio_file: str) -> dict:
         "text": result.text,
         "segments": segments,
     }
+
+
+def cloud_transcribe(audio_path: str, prompt: Optional[str]) -> str:
+    source = pathlib.Path(audio_path)
+    with tempfile.TemporaryDirectory() as directory:
+        parts = [source]
+        if source.stat().st_size > MAX_OPENAI_BYTES:
+            # 30 min at a fixed 64 kb/s is about 14.4 MB, including for MP3 inputs.
+            subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-v", "error", "-i", str(source),
+                    "-map", "0:a:0", "-map_metadata", "-1", "-ac", "1", "-ar", "16000",
+                    "-c:a", "libmp3lame", "-b:a", "64k", "-f", "segment",
+                    "-segment_time", "1800", "-reset_timestamps", "1",
+                    str(pathlib.Path(directory) / "part-%06d.mp3"),
+                ],
+                check=True,
+            )
+            parts = sorted(pathlib.Path(directory).glob("part-*.mp3"))
+            if not parts or any(not 0 < part.stat().st_size <= MAX_OPENAI_BYTES for part in parts):
+                raise HTTPException(status_code=422, detail="Could not split this recording for OpenAI.")
+
+        client = OpenAI()
+        texts = []
+        for part in parts:
+            with part.open("rb") as audio_file:
+                result = client.audio.transcriptions.create(
+                    model="whisper-1", file=audio_file, **({"prompt": prompt} if prompt else {})
+                )
+                texts.append(result.text.strip())
+        return " ".join(filter(None, texts))
 
 
 app = FastAPI(title="EchoScribe API")
@@ -145,32 +178,17 @@ async def transcribe_audio(
             temp_path = temp_file.name
             temp_file.write(content)
 
-        file_to_transcribe = temp_path
+        if model == "whisper":
+            text = await asyncio.to_thread(cloud_transcribe, temp_path, prompt)
+            return TranscriptionResponse(text=text, segments=[])
 
+        file_to_transcribe = temp_path
         if file_suffix != ".mp3":
-            converted_path = convert_to_mp3(temp_path)
+            converted_path = await asyncio.to_thread(convert_to_mp3, temp_path)
             file_to_transcribe = converted_path
 
-        if model == "local-whisper":
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(None, local_transcribe, file_to_transcribe)
-            return TranscriptionResponse(text=result["text"], segments=result["segments"])
-
-        client = OpenAI()
-        with open(file_to_transcribe, "rb") as audio_file:
-            if prompt:
-                transcript = client.audio.transcriptions.create(
-                    model="whisper-1",
-                    file=audio_file,
-                    prompt=prompt,
-                )
-            else:
-                transcript = client.audio.transcriptions.create(
-                    model="whisper-1",
-                    file=audio_file,
-                )
-
-        return TranscriptionResponse(text=transcript.text, segments=[])
+        result = await asyncio.to_thread(local_transcribe, file_to_transcribe)
+        return TranscriptionResponse(text=result["text"], segments=result["segments"])
     except HTTPException:
         raise
     except Exception as error:
